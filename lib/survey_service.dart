@@ -2,7 +2,8 @@
 //
 // 保存先: surveys/{surveyId}/responses/{uid}
 //   研究者が集計できるよう、図や CSV と違って暗号化しない。メールアドレスは保存せず、
-//   アカウントの番号（uid）を文書の名前にして 1 人 1 回答にする。書き換えはできない。
+//   アカウントの番号（uid）を文書の名前にして 1 人 1 回答にする。本人はあとから直せる
+//   （最初の回答日時 submittedAt は変えず、直した日時を updatedAt に置く）。
 // 研究者: admins/{uid} に文書があるアカウント（Firebase コンソールで作る）だけが、
 //   全員の回答を読める（firestore.rules）。
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -16,15 +17,25 @@ class SurveyService {
   CollectionReference<Map<String, dynamic>> get _responses =>
       _db.collection('surveys').doc(surveyId).collection('responses');
 
-  /// このアカウントがもう答えたか
-  Future<bool> hasAnswered(String uid) async =>
-      (await _responses.doc(uid).get()).exists;
+  /// このアカウントの前の回答（まだ答えていなければ null）
+  Future<Map<String, Object?>?> loadAnswers(String uid) async {
+    final d = await _responses.doc(uid).get();
+    if (!d.exists) return null;
+    return Map<String, Object?>.from(d.data()?['answers'] as Map? ?? const {});
+  }
 
-  /// 回答を送る（1 回だけ。2 回目はルールで断られる）
+  /// 初めての回答を送る
   Future<void> submit(String uid, SurveyResponse response) =>
       _responses.doc(uid).set({
         ...response.toFirestore(),
         'submittedAt': FieldValue.serverTimestamp(),
+      });
+
+  /// 前の回答を直す。最初の回答日時（参加者番号の順）は変えない。
+  Future<void> update(String uid, SurveyResponse response) =>
+      _responses.doc(uid).update({
+        ...response.toFirestore(),
+        'updatedAt': FieldValue.serverTimestamp(),
       });
 
   /// 研究者として登録されたアカウントか
@@ -45,6 +56,7 @@ class SurveyService {
           respondent: d.id,
           participantId: d.data()['participantId'] as String? ?? '',
           submittedAt: (d.data()['submittedAt'] as Timestamp?)?.toDate(),
+          updatedAt: (d.data()['updatedAt'] as Timestamp?)?.toDate(),
           answers: Map<String, Object?>.from(
             d.data()['answers'] as Map? ?? const {},
           ),

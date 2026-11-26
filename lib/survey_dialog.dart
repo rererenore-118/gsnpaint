@@ -1,22 +1,32 @@
 // 評価実験のアンケートに答えるダイアログ。中身は lib/survey.dart。
 // main.dart は dart:html と Firebase に依存するので、単体でテストできるよう分けている
 // （test/survey_dialog_test.dart）。送信すると [SurveyResponse] を返す。
+// [initial] に前の回答を渡すと、それを入れた状態で開き、直して送り直せる。
 import 'package:flutter/material.dart';
 
 import 'survey.dart';
 
 class SurveyDialog extends StatefulWidget {
-  const SurveyDialog({super.key});
+  const SurveyDialog({super.key, this.initial});
+
+  /// 前に送った回答（直すとき）。null なら新しく答える。
+  final Map<String, Object?>? initial;
 
   @override
   State<SurveyDialog> createState() => _SurveyDialogState();
 }
 
 class _SurveyDialogState extends State<SurveyDialog> {
-  final _answers = <String, Object>{};
-  late final Map<String, TextEditingController> _textCtls = {
-    for (final k in freeTextQuestions.keys) k: TextEditingController(),
+  late final _answers = <String, Object>{
+    for (final e in (widget.initial ?? const {}).entries)
+      if (!freeTextQuestions.containsKey(e.key) && e.value != null) e.key: e.value!,
   };
+  late final Map<String, TextEditingController> _textCtls = {
+    for (final k in freeTextQuestions.keys)
+      k: TextEditingController(text: widget.initial?[k] as String? ?? ''),
+  };
+
+  bool get _editing => widget.initial != null;
 
   @override
   void dispose() {
@@ -33,8 +43,12 @@ class _SurveyDialogState extends State<SurveyDialog> {
       context: context,
       builder:
           (ctx) => AlertDialog(
-            title: const Text('送信の確認'),
-            content: const Text('送信すると、あとから回答を変えられません。送信しますか？'),
+            title: Text(_editing ? '回答の更新' : '送信の確認'),
+            content: Text(
+              _editing
+                  ? '前の回答をこの内容で置き換えます。よろしいですか？'
+                  : '送信しますか？送信したあとも、メニューの「アンケートに答える」から回答を直せます。',
+            ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
@@ -42,7 +56,7 @@ class _SurveyDialogState extends State<SurveyDialog> {
               ),
               TextButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('送信'),
+                child: Text(_editing ? '更新' : '送信'),
               ),
             ],
           ),
@@ -89,7 +103,7 @@ class _SurveyDialogState extends State<SurveyDialog> {
       );
 
   Widget _likert(int i) {
-    final key = susKey(i);
+    final key = umuxKey(i);
     final value = _answers[key];
     return Padding(
       key: ValueKey(key),
@@ -97,13 +111,13 @@ class _SurveyDialogState extends State<SurveyDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('${i + 1}. ${susItems[i]}'),
+          Text('${i + 1}. ${umuxItems[i]}'),
           const SizedBox(height: 4),
           SegmentedButton<int>(
             showSelectedIcon: false,
             emptySelectionAllowed: true,
             segments: [
-              for (var v = 1; v <= 5; v++)
+              for (var v = 1; v <= likertMax; v++)
                 ButtonSegment(
                   value: v,
                   label: Text('$v'),
@@ -127,7 +141,7 @@ class _SurveyDialogState extends State<SurveyDialog> {
     final missing = _missing;
     return AlertDialog(
       scrollable: true,
-      title: const Text('アンケート'),
+      title: Text(_editing ? 'アンケート（回答を直す）' : 'アンケート'),
       content: SizedBox(
         width: 560,
         child: Column(
@@ -136,7 +150,7 @@ class _SurveyDialogState extends State<SurveyDialog> {
           children: [
             Text(
               'エディタを使ってみた感想を教えてください。回答は研究のためにだけ使い、'
-              'メールアドレスは保存しません。送信は 1 回だけです。',
+              'メールアドレスは保存しません。送信したあとも回答を直せます。',
               style: small,
             ),
             _heading('あなたについて'),
@@ -148,7 +162,7 @@ class _SurveyDialogState extends State<SurveyDialog> {
               style: small,
             ),
             const SizedBox(height: 8),
-            for (var i = 0; i < susItems.length; i++) _likert(i),
+            for (var i = 0; i < umuxItems.length; i++) _likert(i),
             _heading('自由記述（任意）'),
             for (final e in freeTextQuestions.entries)
               Padding(
@@ -179,7 +193,7 @@ class _SurveyDialogState extends State<SurveyDialog> {
         ),
         FilledButton(
           onPressed: missing == 0 ? _submit : null,
-          child: const Text('送信'),
+          child: Text(_editing ? '更新' : '送信'),
         ),
       ],
     );

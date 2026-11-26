@@ -1,35 +1,32 @@
-// 研究の評価実験で使うアンケートの中身（質問・回答の形・SUS 得点・CSV への書き出し）。
+// 研究の評価実験で使うアンケートの中身（質問・回答の形・UMUX-Lite 得点・CSV への書き出し）。
 // Firebase に依存しないので、単体でテストできる（test/survey_test.dart）。
 //
 // 回答は Firestore の surveys/{surveyId}/responses/{uid} に暗号化せずに置き、
-// 研究者（admins/{uid} に登録したアカウント）だけが読める（firestore.rules）。
+// 本人はあとから直せる。研究者（admins/{uid} に登録したアカウント）だけが読める（firestore.rules）。
 // 質問を変えるときは、firestore.rules の isSurveyAnswers も合わせて変え、
 // 前の回答と混ざらないよう [surveyId] の番号を上げる。
 
 /// アンケートの版。回答の置き場所の名前にもなる。
-const surveyId = 'editor-eval-v1';
+/// v1 は SUS 10 問、v2 は UMUX-Lite 2 問にして質問を減らした。
+const surveyId = 'editor-eval-v2';
 
-/// 5 段階の答え（1〜5）の意味
+/// 7 段階の答え（1〜7）の意味
 const likertLabels = [
   'まったくそう思わない',
   'そう思わない',
+  'あまりそう思わない',
   'どちらとも言えない',
+  'ややそう思う',
   'そう思う',
   'とてもそう思う',
 ];
 
-/// System Usability Scale（SUS, Brooke 1996）の 10 問。奇数番は肯定、偶数番は否定の文。
-const susItems = [
-  'このエディタをしばしば使いたいと思う',
-  'このエディタは不必要なほど複雑だと思う',
-  'このエディタは使いやすいと思う',
-  'このエディタを使えるようになるには、技術に詳しい人の助けが必要だと思う',
-  'このエディタのいろいろな機能はよくまとまっていると思う',
-  'このエディタには一貫性のないところが多すぎると思う',
-  'たいていの人は、このエディタの使い方をすぐに覚えると思う',
-  'このエディタはとても扱いにくいと思う',
-  'このエディタを使いこなせる自信がある',
-  'このエディタを使い始める前に、多くのことを学ぶ必要があった',
+int get likertMax => likertLabels.length;
+
+/// UMUX-Lite（Lewis, Utesch & Maher 2013）の 2 問。どちらも肯定の文で、7 段階で答える。
+const umuxItems = [
+  'このエディタの機能は、自分のやりたいことを満たしている',
+  'このエディタは使いやすい',
 ];
 
 /// 回答者の経験を聞く質問（キー → 選択肢の値 → 画面の文）
@@ -56,7 +53,7 @@ const freeTextQuestions = {
 
 const maxFreeTextLength = 2000;
 
-String susKey(int i) => 'sus${i + 1}';
+String umuxKey(int i) => 'umux${i + 1}';
 
 /// 送信する回答
 class SurveyResponse {
@@ -64,7 +61,7 @@ class SurveyResponse {
   /// 保存形式（firestore.rules）に合わせて、空の文字列のまま送る。
   final String participantId;
 
-  /// gsn_exp・prog_exp（選択肢の値）、sus1〜sus10（1〜5）、good・bad（文字列）
+  /// gsn_exp・prog_exp（選択肢の値）、umux1・umux2（1〜7）、good・bad（文字列）
   final Map<String, Object> answers;
 
   const SurveyResponse({this.participantId = '', required this.answers});
@@ -75,8 +72,8 @@ class SurveyResponse {
     for (final key in backgroundQuestions.keys) {
       if (answers[key] is! String) missing++;
     }
-    for (var i = 0; i < susItems.length; i++) {
-      if (answers[susKey(i)] is! int) missing++;
+    for (var i = 0; i < umuxItems.length; i++) {
+      if (answers[umuxKey(i)] is! int) missing++;
     }
     return missing;
   }
@@ -87,28 +84,41 @@ class SurveyResponse {
   };
 }
 
-/// SUS 得点（0〜100）。答えがそろっていなければ null。
-/// 奇数番は（答え − 1）、偶数番は（5 − 答え）を足して 2.5 倍する。
-double? susScore(Map<String, Object?> answers) {
+/// UMUX-Lite 得点（0〜100）。答えがそろっていなければ null。
+/// 2 問の（答え − 1）の合計を 12 で割って 100 倍する。
+double? umuxLiteScore(Map<String, Object?> answers) {
   var sum = 0;
-  for (var i = 0; i < susItems.length; i++) {
-    final v = answers[susKey(i)];
-    if (v is! int || v < 1 || v > 5) return null;
-    sum += i.isEven ? v - 1 : 5 - v;
+  for (var i = 0; i < umuxItems.length; i++) {
+    final v = answers[umuxKey(i)];
+    if (v is! int || v < 1 || v > likertMax) return null;
+    sum += v - 1;
   }
-  return sum * 2.5;
+  return sum / 12 * 100;
 }
+
+/// UMUX-Lite 得点を SUS の得点に換算した値（Lewis ら 2013 の回帰式 0.65 × 得点 + 22.9）。
+/// SUS を使った他の研究と比べるときに使う。
+double? umuxLiteSusEquivalent(Map<String, Object?> answers) {
+  final s = umuxLiteScore(answers);
+  return s == null ? null : 0.65 * s + 22.9;
+}
+
+String _score(double? v) => v == null ? '' : v.toStringAsFixed(1);
 
 /// 集めた回答 1 件（研究者が書き出すときに使う）
 class StoredSurveyResponse {
   final String respondent;
   final String participantId;
   final DateTime? submittedAt;
+
+  /// 送信のあとで回答を直した日時（直していなければ null）
+  final DateTime? updatedAt;
   final Map<String, Object?> answers;
   const StoredSurveyResponse({
     required this.respondent,
     required this.participantId,
     required this.submittedAt,
+    this.updatedAt,
     required this.answers,
   });
 }
@@ -141,9 +151,11 @@ String surveyResponsesToCsv(List<StoredSurveyResponse> responses) {
     '参加者番号',
     '回答者',
     '回答日時',
+    '更新日時',
     ...backgroundQuestions.keys,
-    for (var i = 0; i < susItems.length; i++) susKey(i),
-    'sus_score',
+    for (var i = 0; i < umuxItems.length; i++) umuxKey(i),
+    'umux_lite',
+    'sus_equivalent',
     ...freeTextQuestions.keys,
   ];
   final rows = [
@@ -152,9 +164,11 @@ String surveyResponsesToCsv(List<StoredSurveyResponse> responses) {
         participantNumber(i),
         r.respondent,
         _formatTime(r.submittedAt),
+        _formatTime(r.updatedAt),
         for (final k in backgroundQuestions.keys) r.answers[k],
-        for (var i = 0; i < susItems.length; i++) r.answers[susKey(i)],
-        susScore(r.answers),
+        for (var i = 0; i < umuxItems.length; i++) r.answers[umuxKey(i)],
+        _score(umuxLiteScore(r.answers)),
+        _score(umuxLiteSusEquivalent(r.answers)),
         for (final k in freeTextQuestions.keys) r.answers[k],
       ],
   ];

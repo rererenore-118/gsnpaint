@@ -3029,7 +3029,8 @@ class _GsnEditorState extends State<GsnEditor> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
-  /// アンケートに答える。ログインとメールアドレスの確認が要り、1 人 1 回だけ送れる。
+  /// アンケートに答える。ログインとメールアドレスの確認が要る。
+  /// もう答えていれば前の回答を入れて開き、直して送り直せる。
   Future<void> _answerSurvey() async {
     final blocked = _cloudBlockedReason;
     if (blocked != null) {
@@ -3038,11 +3039,9 @@ class _GsnEditorState extends State<GsnEditor> {
       return;
     }
     final uid = _user!.uid;
+    Map<String, Object?>? previous;
     try {
-      if (await _surveyService.hasAnswered(uid)) {
-        _showMessage('このアカウントはもうアンケートに答えています。ご協力ありがとうございました。');
-        return;
-      }
+      previous = await _surveyService.loadAnswers(uid);
     } catch (e) {
       _showMessage('アンケートを開けませんでした: $e');
       return;
@@ -3051,12 +3050,17 @@ class _GsnEditorState extends State<GsnEditor> {
     final response = await showDialog<SurveyResponse>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const SurveyDialog(),
+      builder: (_) => SurveyDialog(initial: previous),
     );
     if (response == null) return;
     try {
-      await _surveyService.submit(uid, response);
-      _showMessage('アンケートを送信しました。ご協力ありがとうございました。');
+      if (previous == null) {
+        await _surveyService.submit(uid, response);
+        _showMessage('アンケートを送信しました。ご協力ありがとうございました。');
+      } else {
+        await _surveyService.update(uid, response);
+        _showMessage('アンケートの回答を更新しました。');
+      }
     } catch (e) {
       _showMessage('送信できませんでした: $e');
     }

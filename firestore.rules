@@ -91,7 +91,8 @@ service cloud.firestore {
 
     // ---- 評価実験のアンケート（lib/survey.dart）----
     // 研究者が集計できるよう暗号化しない。回答者はログイン済み・メールアドレス確認済みの本人で、
-    // 文書の名前を自分の uid にして 1 回だけ送れる（書き換え・削除はできない）。
+    // 文書の名前を自分の uid にして送る。あとから回答を直せるが、最初の回答日時は変えられず、
+    // 直した日時を updatedAt に置く（削除はできない）。
     // 全員の回答を読めるのは admins/{uid} に登録した研究者だけ（登録は Firebase コンソールで行う）。
     function isAdmin() {
       return request.auth != null
@@ -99,8 +100,8 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
-    function isLikert(v) {
-      return v is int && v >= 1 && v <= 5;
+    function isLikert7(v) {
+      return v is int && v >= 1 && v <= 7;
     }
 
     function isFreeText(v) {
@@ -109,16 +110,15 @@ service cloud.firestore {
 
     // 質問を変えたら lib/survey.dart と一緒に変え、surveyId の番号を上げる
     function isSurveyAnswers(a) {
-      return hasExactly(a, ['gsn_exp', 'prog_exp',
-                            'sus1', 'sus2', 'sus3', 'sus4', 'sus5',
-                            'sus6', 'sus7', 'sus8', 'sus9', 'sus10',
-                            'good', 'bad'])
+      return hasExactly(a, ['gsn_exp', 'prog_exp', 'umux1', 'umux2', 'good', 'bad'])
           && a.gsn_exp in ['none', 'seen', 'wrote']
           && a.prog_exp in ['lt1', '1to3', 'gt3']
-          && isLikert(a.sus1) && isLikert(a.sus2) && isLikert(a.sus3) && isLikert(a.sus4)
-          && isLikert(a.sus5) && isLikert(a.sus6) && isLikert(a.sus7) && isLikert(a.sus8)
-          && isLikert(a.sus9) && isLikert(a.sus10)
+          && isLikert7(a.umux1) && isLikert7(a.umux2)
           && isFreeText(a.good) && isFreeText(a.bad);
+    }
+
+    function isParticipantId(v) {
+      return v is string && v.size() <= 40;
     }
 
     match /surveys/{surveyId}/responses/{uid} {
@@ -126,12 +126,20 @@ service cloud.firestore {
       allow get: if isOwner(uid) || isAdmin();
       allow list: if isAdmin();
       allow create: if isOwner(uid)
-                    && surveyId == 'editor-eval-v1'
+                    && surveyId == 'editor-eval-v2'
                     && hasExactly(request.resource.data, ['participantId', 'answers', 'submittedAt'])
-                    && request.resource.data.participantId is string
-                    && request.resource.data.participantId.size() <= 40
+                    && isParticipantId(request.resource.data.participantId)
                     && isSurveyAnswers(request.resource.data.answers)
                     && request.resource.data.submittedAt == request.time;
+      // 回答を直す。最初の回答日時はそのままにし、直した日時を入れる
+      allow update: if isOwner(uid)
+                    && surveyId == 'editor-eval-v2'
+                    && hasExactly(request.resource.data,
+                                  ['participantId', 'answers', 'submittedAt', 'updatedAt'])
+                    && isParticipantId(request.resource.data.participantId)
+                    && isSurveyAnswers(request.resource.data.answers)
+                    && request.resource.data.submittedAt == resource.data.submittedAt
+                    && request.resource.data.updatedAt == request.time;
     }
 
     // 研究者の登録。本人が自分の登録を確かめられるだけで、アプリからは書けない

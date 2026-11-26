@@ -3,27 +3,34 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gsnpaint/survey.dart';
 
-Map<String, Object> answers(List<int> sus) => {
+Map<String, Object> answers(List<int> umux) => {
   'gsn_exp': 'seen',
   'prog_exp': '1to3',
-  for (var i = 0; i < sus.length; i++) susKey(i): sus[i],
+  for (var i = 0; i < umux.length; i++) umuxKey(i): umux[i],
   'good': '',
   'bad': '',
 };
 
 void main() {
-  test('SUS 得点: 奇数番は（答え−1）、偶数番は（5−答え）の合計の 2.5 倍', () {
-    expect(susScore(answers(List.filled(10, 3))), 50);
-    expect(susScore(answers([5, 1, 5, 1, 5, 1, 5, 1, 5, 1])), 100);
-    expect(susScore(answers([1, 5, 1, 5, 1, 5, 1, 5, 1, 5])), 0);
-    expect(susScore(answers([4, 2, 4, 1, 4, 2, 5, 2, 4, 3])), 77.5);
-    expect(susScore(answers([3, 3, 3])), isNull);
+  test('UMUX-Lite 得点: 2 問の（答え−1）の合計 ÷ 12 × 100', () {
+    expect(umuxLiteScore(answers([7, 7])), 100);
+    expect(umuxLiteScore(answers([1, 1])), 0);
+    expect(umuxLiteScore(answers([4, 4])), 50);
+    expect(umuxLiteScore(answers([6, 5])), closeTo(75, 1e-9));
+    expect(umuxLiteScore(answers([3])), isNull);
+    expect(umuxLiteScore(answers([8, 4])), isNull);
   });
 
-  test('未回答の数は経験の 2 問と SUS の 10 問だけ数える（自由記述は任意）', () {
-    expect(SurveyResponse.missingCount({}), 12);
-    expect(SurveyResponse.missingCount(answers(List.filled(10, 3))), 0);
-    expect(SurveyResponse.missingCount(answers(List.filled(9, 3))), 1);
+  test('SUS 換算: 0.65 × UMUX-Lite + 22.9', () {
+    expect(umuxLiteSusEquivalent(answers([7, 7])), closeTo(87.9, 1e-9));
+    expect(umuxLiteSusEquivalent(answers([4, 4])), closeTo(55.4, 1e-9));
+    expect(umuxLiteSusEquivalent(answers([3])), isNull);
+  });
+
+  test('未回答の数は経験の 2 問と UMUX-Lite の 2 問だけ数える（自由記述は任意）', () {
+    expect(SurveyResponse.missingCount({}), 4);
+    expect(SurveyResponse.missingCount(answers([4, 4])), 0);
+    expect(SurveyResponse.missingCount(answers([4])), 1);
   });
 
   test('CSV: BOM 付き、見出しの後に 1 行 1 回答、カンマや改行は引用符で囲む', () {
@@ -32,31 +39,37 @@ void main() {
         respondent: 'uid1',
         participantId: '',
         submittedAt: DateTime(2026, 11, 19, 9, 5),
+        updatedAt: DateTime(2026, 11, 20, 10, 0),
         answers: {
-          ...answers(List.filled(10, 3)),
+          ...answers([4, 4]),
           'good': '見やすい, 速い',
           'bad': '1行目\n"2行目"',
         },
       ),
     ]);
-    expect(csv.startsWith('﻿参加者番号,回答者,回答日時,gsn_exp,prog_exp,sus1,'), isTrue);
     final lines = csv.substring(1).split('\r\n');
-    expect(lines[0].endsWith('sus10,sus_score,good,bad'), isTrue);
+    expect(csv.startsWith('﻿'), isTrue);
+    expect(
+      lines[0],
+      '参加者番号,回答者,回答日時,更新日時,gsn_exp,prog_exp,umux1,umux2,'
+      'umux_lite,sus_equivalent,good,bad',
+    );
     expect(
       lines[1],
-      'P001,uid1,2026-11-19 09:05,seen,1to3,3,3,3,3,3,3,3,3,3,3,50.0,'
+      'P001,uid1,2026-11-19 09:05,2026-11-20 10:00,seen,1to3,4,4,50.0,55.4,'
       '"見やすい, 速い","1行目\n""2行目"""',
     );
   });
 
-  test('参加者番号は回答者に聞かず、回答日時の順に P001 から振る', () {
-    StoredSurveyResponse r(String uid, int day) => StoredSurveyResponse(
+  test('参加者番号は回答者に聞かず、最初の回答日時の順に P001 から振る', () {
+    StoredSurveyResponse r(String uid, int day, [int? updated]) => StoredSurveyResponse(
       respondent: uid,
       participantId: '',
       submittedAt: DateTime(2026, 12, day),
-      answers: answers(List.filled(10, 3)),
+      updatedAt: updated == null ? null : DateTime(2026, 12, updated),
+      answers: answers([4, 4]),
     );
-    final lines = surveyResponsesToCsv([r('c', 3), r('a', 1), r('b', 2)])
+    final lines = surveyResponsesToCsv([r('c', 3), r('a', 1, 9), r('b', 2)])
         .substring(1)
         .split('\r\n');
     expect(lines.sublist(1, 4).map((l) => l.split(',').take(2).join(',')),
