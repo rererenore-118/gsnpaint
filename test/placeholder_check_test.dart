@@ -64,6 +64,13 @@ void main() {
     expect(unknownPlaceholders(nodes, [GsnEdge(1, 2)]), isEmpty);
   });
 
+  test('値リストは改行・カンマ・読点で区切り、1 行に 1 つずつ「・」付きで見せる', () {
+    expect(valueListItems('過速度, 過熱、電源喪失\n通信 途絶\n\n'),
+        ['過速度', '過熱', '電源喪失', '通信 途絶']);
+    expect(valueListDisplay('過速度、過熱'), '・過速度\n・過熱');
+    expect(valueListDisplay(''), '');
+  });
+
   test('値リストは評価エンジンの ValueList と対応し、下に何も付けられない', () {
     final list = node(1, GsnNodeType.valueList, '過速度, 過熱');
     expect(list.toJson()['gsn_type'], 'ValueList');

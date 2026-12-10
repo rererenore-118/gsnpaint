@@ -57,3 +57,15 @@ Map<int, List<String>> unknownPlaceholders(
   }
   return result;
 }
+
+/// 値リスト（ValueList）の説明文を値のリストにする（build_gsn.py の parse_value_list と同じ区切り）。
+/// 改行・カンマ・読点で区切る。空白は値の一部として残す。
+List<String> valueListItems(String label) => label
+    .split(RegExp(r'[\n,、，]+'))
+    .map((s) => s.trim())
+    .where((s) => s.isNotEmpty)
+    .toList();
+
+/// 値リストの見た目：値を 1 行に 1 つずつ「・」付きで並べる。
+String valueListDisplay(String label) =>
+    valueListItems(label).map((v) => '・$v').join('\n');

@@ -157,7 +157,9 @@ void _paintNodeToCanvas(Canvas canvas, GsnNode node,
       painter = StringLiteralPainter();
       break;
     case GsnNodeType.valueList:
-      painter = ValueListPainter();
+      ValueListPainter().paint(canvas, size);
+      _paintValueListLabel(canvas, node, size);
+      drawLabel = false;
       break;
     case GsnNodeType.recordLabel:
       painter = RecordLabelPainter(label: node.label);
@@ -238,6 +240,24 @@ void _paintNodeLabel(Canvas canvas, GsnNode node, Size size) {
     canvas,
     Offset((size.width - tp.width) / 2, (size.height - tp.height) / 2),
   );
+}
+
+/// 値リストの中身。エディタと同じく値を 1 行に 1 つずつ並べ、入りきらなければ縮める。
+void _paintValueListLabel(Canvas canvas, GsnNode node, Size size) {
+  final tp = TextPainter(
+    text: TextSpan(
+      text: valueListDisplay(node.label),
+      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.black),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  final box = Size(max(1.0, size.width - 20), max(1.0, size.height - 16));
+  final k = min(1.0, min(box.width / max(1.0, tp.width), box.height / max(1.0, tp.height)));
+  canvas.save();
+  canvas.translate(8, 10 + (box.height - tp.height * k) / 2);
+  canvas.scale(k);
+  tp.paint(canvas, Offset.zero);
+  canvas.restore();
 }
 
 /// CSVファイル参照ノード。角丸の緑枠 + アイコン + ラベル。

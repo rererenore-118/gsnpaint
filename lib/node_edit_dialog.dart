@@ -82,6 +82,9 @@ class NodeEditDialog extends StatefulWidget {
   /// 名前の欄の下に出す説明（Lambda の変数名の書き方など）。null なら出さない。
   final String? labelHint;
 
+  /// 名前の欄を複数行にするか（値リストは値を 1 行に 1 つずつ書く）
+  final bool multilineLabel;
+
   /// アカウントに保存した図から参照先を選ぶ。
   final Future<String?> Function()? pickModule;
 
@@ -112,6 +115,7 @@ class NodeEditDialog extends StatefulWidget {
     this.moduleFieldLabel = '参照先のモジュール名',
     this.undevelopedHint,
     this.labelHint,
+    this.multilineLabel = false,
     this.pickModule,
     this.pickClaim,
   });
@@ -257,6 +261,9 @@ class _NodeEditDialogState extends State<NodeEditDialog> {
           TextField(
             controller: _labelCtl,
             autofocus: true,
+            minLines: widget.multilineLabel ? 3 : null,
+            maxLines: widget.multilineLabel ? 8 : 1,
+            keyboardType: widget.multilineLabel ? TextInputType.multiline : null,
             decoration: _isAway
                 ? InputDecoration(
                     labelText: _labelText,

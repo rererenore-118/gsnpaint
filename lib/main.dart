@@ -2670,10 +2670,11 @@ class _GsnEditorState extends State<GsnEditor> {
         labelHint: switch (node.type) {
           GsnNodeType.lambda => '変数名。複数あるときは「system, sil」のようにカンマで区切ると、'
               'CSV の行の同じ名前の列の値がそれぞれに入ります。',
-          GsnNodeType.valueList => '値をカンマか読点で区切って並べます（例：過速度, 過熱, 電源喪失）。'
+          GsnNodeType.valueList => '値を 1 行に 1 つずつ書きます（カンマや読点で区切っても構いません）。'
               'Map につなぐと、値ごとに論証ができます。',
           _ => null,
         },
+        multilineLabel: node.type == GsnNodeType.valueList,
         pickModule: _pickModule,
         pickClaim: (module) => _pickPublicClaim(module, baseType),
       ),
@@ -2681,7 +2682,14 @@ class _GsnEditorState extends State<GsnEditor> {
     if (result == null || !mounted) return;
 
     _saveToHistory();
-    setState(() => node.applyEdit(result));
+    setState(() {
+      node.applyEdit(result);
+      // 値リストは値を縦に並べるので、値の数に合わせて高さを伸ばす（縮めはしない）
+      if (node.type == GsnNodeType.valueList) {
+        final lines = valueListItems(node.label).length;
+        node.height = max(node.height, 18.0 * lines + 24);
+      }
+    });
     _saveToLocalStorage();
   }
 
@@ -3401,7 +3409,23 @@ Widget _buildGsnShapeWidget(GsnNode node,
       return buildPainter(XPainter());
 
     case GsnNodeType.valueList:
-      return buildPainter(ValueListPainter());
+      // 値を 1 行に 1 つずつ「・」付きで並べる。入りきらないときは文字を縮める
+      return CustomPaint(
+        size: Size(node.width, node.height),
+        painter: ValueListPainter(),
+        child: SizedBox(
+          width: node.width,
+          height: node.height,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 10, 12, 6),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(valueListDisplay(node.label), style: labelStyle),
+            ),
+          ),
+        ),
+      );
 
     case GsnNodeType.fileList:
       return Container(
@@ -4282,7 +4306,12 @@ Offset? _bend2;
         ..lineTo((arrowBase + side).dx, (arrowBase + side).dy)
         ..lineTo((arrowBase - side).dx, (arrowBase - side).dy)
         ..close();
-      if (isInContextOf) {
+      // Map と Lambda は関数を表す記号で、線は「つながっている」ことだけを示すので矢じりを付けない
+      final noArrowHead = toNode.type == GsnNodeType.map ||
+          toNode.type == GsnNodeType.lambda;
+      if (noArrowHead) {
+        // 描かない
+      } else if (isInContextOf) {
         canvas.drawPath(
             arrowPath,
             Paint()
