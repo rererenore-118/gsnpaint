@@ -40,6 +40,7 @@ part 'pdf_export.dart';
 part 'module_interface.dart';
 part 'module_resolver.dart';
 part 'record_edges.dart';
+part 'placeholder_check.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -94,6 +95,7 @@ enum GsnNodeType {
   record,
   x,
   fileList,
+  valueList, // 値を並べて書いたリスト（「過速度, 過熱」）。CSV を使わずに Map に値を渡す
 }
 
 // Context/Assumption/JustificationはGSN標準のInContextOf関係を持つ要素で、
@@ -320,6 +322,7 @@ class GsnNode {
         GsnNodeType.instantiationData => 'Instantiation Data',
         GsnNodeType.archModule => 'Module',
         GsnNodeType.archContract => 'Contract',
+        GsnNodeType.valueList => 'List',
         _ => _gsnTypeName(t),
       };
 
@@ -380,6 +383,8 @@ class GsnNode {
         return 'X';
       case GsnNodeType.fileList:
         return 'FileList';
+      case GsnNodeType.valueList:
+        return 'ValueList';
     }
   }
 }
@@ -406,6 +411,8 @@ const Set<GsnNodeType> _leafTypes = {
   // 論証は参照先のモジュールにあるので、参照元の図では下に何も付けない
   GsnNodeType.moduleReference,
   GsnNodeType.contractReference,
+  // 値はノードの中に書くので、下に何も付けない
+  GsnNodeType.valueList,
 };
 
 // ★追加: 論証の一部ではない記号。評価には送らない。
@@ -2527,7 +2534,9 @@ class _GsnEditorState extends State<GsnEditor> {
                         Positioned.fill(
                           child: IgnorePointer(
                             child: CustomPaint(
-                              painter: _NodeMarkerPainter(visibleNodes),
+                              painter: _NodeMarkerPainter(visibleNodes,
+                                  unknownNames: unknownPlaceholders(
+                                      visibleNodes, visibleEdges)),
                             ),
                           ),
                         ),
@@ -2657,6 +2666,14 @@ class _GsnEditorState extends State<GsnEditor> {
         undevelopedHint: canBeUndeveloped
             ? '子のない ${GsnNode._displayName(baseType)} は、印を付けなくても評価結果で未展開になります。'
             : null,
+        // 変数が複数のときは Record（CSV の 1 行など）を受け取り、同じ名前の列の値が入る（build_gsn.py）
+        labelHint: switch (node.type) {
+          GsnNodeType.lambda => '変数名。複数あるときは「system, sil」のようにカンマで区切ると、'
+              'CSV の行の同じ名前の列の値がそれぞれに入ります。',
+          GsnNodeType.valueList => '値をカンマか読点で区切って並べます（例：過速度, 過熱, 電源喪失）。'
+              'Map につなぐと、値ごとに論証ができます。',
+          _ => null,
+        },
         pickModule: _pickModule,
         pickClaim: (module) => _pickPublicClaim(module, baseType),
       ),
@@ -3383,6 +3400,9 @@ Widget _buildGsnShapeWidget(GsnNode node,
     case GsnNodeType.x:
       return buildPainter(XPainter());
 
+    case GsnNodeType.valueList:
+      return buildPainter(ValueListPainter());
+
     case GsnNodeType.fileList:
       return Container(
         width: node.width,
@@ -3484,6 +3504,7 @@ class GsnPalette extends StatefulWidget {
     _PaletteGroup(
       label: 'データ',
       types: [
+        GsnNodeType.valueList,
         GsnNodeType.fileList,
       ],
     ),
@@ -4492,6 +4513,29 @@ Offset? _bend2;
       oldDelegate.isRemovalMode != isRemovalMode;
 }
 
+// 値リスト（ValueList）ノード用のPainter。String と同じ色で、紙を重ねたように後ろにもう 1 枚描いて
+// 値が複数あることを示す。
+class ValueListPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fillPaint = Paint()..color = Colors.yellow.shade100;
+    final borderPaint = Paint()
+      ..color = Colors.orange
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+    const d = 4.0;
+    final back = Rect.fromLTWH(d, 0, size.width - d, size.height - d);
+    final front = Rect.fromLTWH(0, d, size.width - d, size.height - d);
+    for (final r in [back, front]) {
+      canvas.drawRect(r, fillPaint);
+      canvas.drawRect(r, borderPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 // 文字(String)ノード用のPainter
 class StringLiteralPainter extends CustomPainter {
   @override
@@ -4917,15 +4961,57 @@ void _paintUndevelopedMarker(Canvas canvas, Offset top, {bool overlay = false}) 
   }
 }
 
+// 上の Lambda の変数に無い "{名前}" を書いた要素に、赤い三角と、ノードの下に短い説明を描く。
+// 評価しても置き換わらずに残る（書き間違いのことが多い）ので、評価の前に気づけるようにする。
+void _paintUnknownPlaceholderWarning(Canvas canvas, GsnNode node, List<String> names) {
+  final top = Offset(node.position.dx + node.width / 2, node.position.dy + node.height);
+  if (_baseMarkers(node).isEmpty) {
+    final w = _uninstantiatedMarkerSize.width / 2;
+    final h = _uninstantiatedMarkerSize.height;
+    final path = Path()
+      ..moveTo(top.dx, top.dy)
+      ..lineTo(top.dx + w, top.dy + h)
+      ..lineTo(top.dx - w, top.dy + h)
+      ..close();
+    canvas.drawPath(path, Paint()..color = Colors.red.shade100);
+    canvas.drawPath(
+        path,
+        Paint()
+          ..color = Colors.red.shade700
+          ..strokeWidth = 1.5
+          ..style = PaintingStyle.stroke);
+  }
+  final tp = TextPainter(
+    text: TextSpan(
+      text: '${names.map((x) => '{$x}').join(' ')} は上の Lambda の変数にありません',
+      style: TextStyle(fontSize: 11, color: Colors.red.shade700, fontWeight: FontWeight.bold),
+    ),
+    textDirection: TextDirection.ltr,
+    maxLines: 2,
+  )..layout(maxWidth: max(node.width + 80, 160));
+  final at = Offset(top.dx - tp.width / 2, top.dy + _nodeMarkersHeight(node) + 2);
+  // 線と重なっても読めるように、文字の後ろに白い下地を敷く
+  canvas.drawRRect(
+      RRect.fromRectAndRadius(
+          (at & tp.size).inflate(3), const Radius.circular(4)),
+      Paint()..color = Colors.white.withValues(alpha: 0.9));
+  tp.paint(canvas, at);
+}
+
 // ノードの上に未具体化・未展開の印を重ねて描く（エディタと評価結果ビューアで共用）
 class _NodeMarkerPainter extends CustomPainter {
   final List<GsnNode> nodes;
-  _NodeMarkerPainter(this.nodes);
+
+  /// 上の Lambda の変数に無い "{名前}" を持つ要素（エディタだけ。unknownPlaceholders の結果）
+  final Map<int, List<String>> unknownNames;
+  _NodeMarkerPainter(this.nodes, {this.unknownNames = const {}});
 
   @override
   void paint(Canvas canvas, Size size) {
     for (final n in nodes) {
       _paintNodeMarkers(canvas, n);
+      final unknown = unknownNames[n.id];
+      if (unknown != null) _paintUnknownPlaceholderWarning(canvas, n, unknown);
     }
   }
 

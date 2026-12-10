@@ -156,6 +156,9 @@ void _paintNodeToCanvas(Canvas canvas, GsnNode node,
     case GsnNodeType.stringLiteral:
       painter = StringLiteralPainter();
       break;
+    case GsnNodeType.valueList:
+      painter = ValueListPainter();
+      break;
     case GsnNodeType.recordLabel:
       painter = RecordLabelPainter(label: node.label);
       drawLabel = false;

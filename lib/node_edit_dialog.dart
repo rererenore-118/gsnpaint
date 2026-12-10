@@ -79,6 +79,9 @@ class NodeEditDialog extends StatefulWidget {
   final String? referenceBlockedReason;
   final String? undevelopedHint;
 
+  /// 名前の欄の下に出す説明（Lambda の変数名の書き方など）。null なら出さない。
+  final String? labelHint;
+
   /// アカウントに保存した図から参照先を選ぶ。
   final Future<String?> Function()? pickModule;
 
@@ -108,6 +111,7 @@ class NodeEditDialog extends StatefulWidget {
     this.referenceBlockedReason,
     this.moduleFieldLabel = '参照先のモジュール名',
     this.undevelopedHint,
+    this.labelHint,
     this.pickModule,
     this.pickClaim,
   });
@@ -263,7 +267,7 @@ class _NodeEditDialogState extends State<NodeEditDialog> {
                       onPressed: _pickClaim,
                     ),
                   )
-                : const InputDecoration(),
+                : InputDecoration(helperText: widget.labelHint, helperMaxLines: 3),
             onSubmitted: (_) => _submit(),
           ),
           if (chips.isNotEmpty) ...[
