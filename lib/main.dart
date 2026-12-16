@@ -1305,16 +1305,32 @@ class _GsnEditorState extends State<GsnEditor> {
 
     // ★既知の制限: Defeaterの下に展開される反論(Rebuttal)チェーンがDefeater本体より横に広い場合、
     // その分は幅計算に反映されない（入れ子のDefeaterによる横方向の広がりはsideWidthで反映する）。
+    // 横付けノードを親の箱のすぐ隣に置けるか。Context/Assumption/Justification は親と同じ段にしか
+    // 場所を取らないので、隣に置いても子孫（下の段）とはぶつからない。積んだ高さが下の段に届くとき、と、
+    // 下に反論の枝を伸ばす Defeater があるときは、これまでどおり親の部分木全体の外側に置く。
+    // 評価側（flask の build_gsn.py _layout_tree）と同じ規則。
+    bool isAdjacent(List<int> sideIds) {
+      if (sideIds.isEmpty) return false;
+      if (sideIds.any((c) => _expandableSideTypes.contains(nodeMap[c]!.type))) return false;
+      final stackHeight = sideIds.fold(0.0, (h, c) => h + nodeMap[c]!.height + 10) - 10;
+      return stackHeight <= ySpacing - 20;
+    }
+
+    // 横付けノードが箱の端から横へ張り出す幅（隙間を含む）
+    double sideReach(List<int> sideIds) =>
+        sideIds.map(sideWidth).reduce((a, b) => a > b ? a : b) + ctxSideGap;
+
+    // 部分木全体の外側に置く横付けノードの幅。隣に置くものは baseHalfLeft/Right に含める
     double ctxExtraLeft(int nid) {
       final leftCtxs = ctxSplit(nid, true);
-      if (leftCtxs.isEmpty) return 0.0;
-      return (leftCtxs.map(sideWidth).reduce((a, b) => a > b ? a : b)) + ctxSideGap;
+      if (leftCtxs.isEmpty || isAdjacent(leftCtxs)) return 0.0;
+      return sideReach(leftCtxs);
     }
 
     double ctxExtraRight(int nid) {
       final rightCtxs = ctxSplit(nid, false);
-      if (rightCtxs.isEmpty) return 0.0;
-      return (rightCtxs.map(sideWidth).reduce((a, b) => a > b ? a : b)) + ctxSideGap;
+      if (rightCtxs.isEmpty || isAdjacent(rightCtxs)) return 0.0;
+      return sideReach(rightCtxs);
     }
 
     // ★変更(重なり修正): 以前は「サブツリー幅」という単一の値で持ち、base領域が中心から左右対称に
@@ -1356,6 +1372,11 @@ class _GsnEditorState extends State<GsnEditor> {
             xGap * (nonCtx.length - 1);
         hl = hr = halfW > total / 2 ? halfW : total / 2;
       }
+      // 隣に置く横付けノードは親と同じ段に場所を取るので、その段の張り出しと子孫の張り出しの大きい方
+      final leftCtxs = ctxSplit(nid, true);
+      final rightCtxs = ctxSplit(nid, false);
+      if (isAdjacent(leftCtxs)) hl = max(hl, halfW + sideReach(leftCtxs));
+      if (isAdjacent(rightCtxs)) hr = max(hr, halfW + sideReach(rightCtxs));
       baseHalfLeft[nid] = hl;
       baseHalfRight[nid] = hr;
     }
@@ -1493,13 +1514,18 @@ class _GsnEditorState extends State<GsnEditor> {
       // ★変更(Defeater): 直書きだったループをplaceChildrenBelow()呼び出しに置き換え（挙動は従来と同一）
       placeChildrenBelow(nid, baseCenter, depth + 1);
 
-      // ★変更(重なり修正): 横付け要素は「ノード自身の箱」ではなく「本体+その子孫が実際に占める領域」の
-      // 外側に置く。左右の張り出しは非対称になりうるので、baseHalfLeft/baseHalfRightを使う。
-      final contentLeftEdge = baseCenter - baseHalfLeft[nid]!;
-      final contentRightEdge = baseCenter + baseHalfRight[nid]!;
+      // 横付け要素は親の箱のすぐ隣に置く。置けないとき（isAdjacent）は「本体+その子孫が実際に占める
+      // 領域」の外側に置く。左右の張り出しは非対称になりうるので、baseHalfLeft/baseHalfRightを使う。
+      final leftCtxs = ctxSplit(nid, true);
+      final rightCtxs = ctxSplit(nid, false);
+      final contentLeftEdge =
+          isAdjacent(leftCtxs) ? node.position.dx : baseCenter - baseHalfLeft[nid]!;
+      final contentRightEdge = isAdjacent(rightCtxs)
+          ? node.position.dx + node.width
+          : baseCenter + baseHalfRight[nid]!;
 
-      placeSideNodes(ctxSplit(nid, true), contentLeftEdge, node.position.dy, depth, true);
-      placeSideNodes(ctxSplit(nid, false), contentRightEdge, node.position.dy, depth, false);
+      placeSideNodes(leftCtxs, contentLeftEdge, node.position.dy, depth, true);
+      placeSideNodes(rightCtxs, contentRightEdge, node.position.dy, depth, false);
     };
 
     // GoalノードのルートをPGSNノードより先に配置する
