@@ -1342,27 +1342,94 @@ class _GsnEditorState extends State<GsnEditor> {
     final baseHalfLeft = <int, double>{};
     final baseHalfRight = <int, double>{};
 
+    // 接続点（親からの線がつながる所）から箱の左端・右端までの幅。place() はこの接続点を基準に置く。
+    // Lambda: T字バー(left+width*0.125)、Application: 縦線(left+width*0.2)、その他: 中央
+    const double lambdaTBarRatio = 0.125;
+    const double appLineRatio = 0.2;
+    double connectOffset(GsnNode n) => n.type == GsnNodeType.lambda
+        ? n.width * lambdaTBarRatio
+        : n.type == GsnNodeType.application
+            ? n.width * appLineRatio
+            : n.width / 2;
+    double boxLeft(int nid) => connectOffset(nodeMap[nid]!);
+    double boxRight(int nid) => nodeMap[nid]!.width - connectOffset(nodeMap[nid]!);
+
+    // Map/Application は、関数の子を接続点の真下に、引数の子（CSV・List・Record など）をその右に並べる
+    const mapFunctionTypes = {GsnNodeType.lambda, GsnNodeType.application, GsnNodeType.x};
+    bool isMapLike(int nid) =>
+        nodeMap[nid]!.type == GsnNodeType.map || nodeMap[nid]!.type == GsnNodeType.application;
+    List<int> funcChildrenOf(int nid) => (childrenMap[nid] ?? [])
+        .where((c) => mapFunctionTypes.contains(nodeMap[c]?.type))
+        .toList();
+    List<int> argChildrenOf(int nid) => (childrenMap[nid] ?? [])
+        .where((c) => !mapFunctionTypes.contains(nodeMap[c]?.type))
+        .toList();
+
     // サブツリー全体の幅（横付け要素も含む）。兄弟を横に並べる際の間隔計算に使う。
     double subtreeWidth(int nid) =>
         ctxExtraLeft(nid) + baseHalfLeft[nid]! + baseHalfRight[nid]! + ctxExtraRight(nid);
 
+    // Map/Application の接続点から、引数の子の並びの左端までの幅。関数の子の箱の右に並べる。
+    // 引数の子が下に子を持つ（Record とその値など）ときは、関数の子の部分木とぶつからないよう、
+    // 関数の子の部分木全体の右に並べる。
+    double mapArgStart(int nid) {
+      final funcs = funcChildrenOf(nid);
+      if (funcs.isEmpty) return xGap;
+      final f = funcs.first;
+      final argsHaveChildren =
+          argChildrenOf(nid).any((a) => (childrenMap[a] ?? []).isNotEmpty);
+      final right = argsHaveChildren
+          ? max(boxRight(f), baseHalfRight[f]! + ctxExtraRight(f))
+          : boxRight(f);
+      return right + xGap;
+    }
+
     void computeExtents(int nid) {
       if (baseHalfLeft.containsKey(nid)) return;
+      // Map/Application: 関数の子の部分木と、その右に並べる引数の子の部分木の両方を張り出しに入れる
+      // （以前は普通の子と同じに数えていたので、右に並ぶ CSV などが隣の枝に重なっていた）
+      if (isMapLike(nid)) {
+        // 先に印を付けて、循環した図でも止まるようにする
+        baseHalfLeft[nid] = boxLeft(nid);
+        baseHalfRight[nid] = boxRight(nid);
+        double hl = boxLeft(nid), hr = boxRight(nid);
+        final funcs = funcChildrenOf(nid);
+        if (funcs.isNotEmpty) {
+          final f = funcs.first;
+          computeExtents(f);
+          hl = max(hl, baseHalfLeft[f]! + ctxExtraLeft(f));
+          hr = max(hr, baseHalfRight[f]! + ctxExtraRight(f));
+        }
+        final args = argChildrenOf(nid);
+        for (final a in args) {
+          computeExtents(a);
+        }
+        if (args.isNotEmpty) {
+          final total = args.fold(0.0, (sum, a) => sum + subtreeWidth(a)) +
+              xGap * (args.length - 1);
+          hr = max(hr, mapArgStart(nid) + total);
+        }
+        baseHalfLeft[nid] = hl;
+        baseHalfRight[nid] = hr;
+        return;
+      }
       final nonCtx = (childrenMap[nid] ?? [])
           .where((c) => !_allSideTypes.contains(nodeMap[c]?.type))
           .toList();
-      final halfW = nodeMap[nid]!.width / 2;
+      final halfL = boxLeft(nid);
+      final halfR = boxRight(nid);
       double hl, hr;
       if (nonCtx.isEmpty) {
-        hl = hr = halfW;
+        hl = halfL;
+        hr = halfR;
       } else if (nonCtx.length == 1) {
         // 子が1つ: 子の本体中心を親の中心に合わせるため、張り出しは子の張り出しをそのまま引き継ぐ
         final c = nonCtx.first;
         computeExtents(c);
         final l = baseHalfLeft[c]! + ctxExtraLeft(c);
         final r = baseHalfRight[c]! + ctxExtraRight(c);
-        hl = halfW > l ? halfW : l;
-        hr = halfW > r ? halfW : r;
+        hl = max(halfL, l);
+        hr = max(halfR, r);
       } else {
         // 子が複数: 横並びの総幅を中心に振り分けるので左右対称になる
         for (final c in nonCtx) {
@@ -1370,13 +1437,14 @@ class _GsnEditorState extends State<GsnEditor> {
         }
         final total = nonCtx.fold(0.0, (sum, c) => sum + subtreeWidth(c)) +
             xGap * (nonCtx.length - 1);
-        hl = hr = halfW > total / 2 ? halfW : total / 2;
+        hl = max(halfL, total / 2);
+        hr = max(halfR, total / 2);
       }
       // 隣に置く横付けノードは親と同じ段に場所を取るので、その段の張り出しと子孫の張り出しの大きい方
       final leftCtxs = ctxSplit(nid, true);
       final rightCtxs = ctxSplit(nid, false);
-      if (isAdjacent(leftCtxs)) hl = max(hl, halfW + sideReach(leftCtxs));
-      if (isAdjacent(rightCtxs)) hr = max(hr, halfW + sideReach(rightCtxs));
+      if (isAdjacent(leftCtxs)) hl = max(hl, halfL + sideReach(leftCtxs));
+      if (isAdjacent(rightCtxs)) hr = max(hr, halfR + sideReach(rightCtxs));
       baseHalfLeft[nid] = hl;
       baseHalfRight[nid] = hr;
     }
@@ -1386,8 +1454,6 @@ class _GsnEditorState extends State<GsnEditor> {
     }
 
     final placedNodes = <int>{};
-
-    const mapFunctionTypes = {GsnNodeType.lambda, GsnNodeType.application, GsnNodeType.x};
 
     // ★追加(Defeater): placeChildrenBelow()とplace()は互いを呼び合う（相互再帰）ため、
     // Dartのローカル関数は前方参照できない制約を回避するべく、先にplaceを変数として宣言しておく。
@@ -1449,64 +1515,36 @@ class _GsnEditorState extends State<GsnEditor> {
     place = (int nid, double baseCenter, int depth) {
       final node = nodeMap[nid]!;
 
-      // 接続点がbaseCenterに揃うようノード種別ごとにオフセットを調整
-      // Lambda: T字バー(left+width*0.125)、Application: 縦線(left+width*0.2)、その他: 中央
-      const double lambdaTBarRatio = 0.125;
-      const double appLineRatio = 0.2;
-      final double nodeOffsetX = node.type == GsnNodeType.lambda
-          ? node.width * lambdaTBarRatio
-          : node.type == GsnNodeType.application
-              ? node.width * appLineRatio
-              : node.width / 2;
-      node.position = Offset(baseCenter - nodeOffsetX, margin + depth * ySpacing);
+      // 接続点がbaseCenterに揃うようノード種別ごとにオフセットを調整（connectOffset）
+      node.position = Offset(baseCenter - connectOffset(node), margin + depth * ySpacing);
 
       // Map/Applicationノード：関数子を接続点直下、引数子を関数子の右に横並び
-      if (node.type == GsnNodeType.map || node.type == GsnNodeType.application) {
-        final allChildren = childrenMap[nid] ?? [];
-        final funcChildren = allChildren.where((c) => mapFunctionTypes.contains(nodeMap[c]?.type)).toList();
-        final argChildren = allChildren.where((c) => !mapFunctionTypes.contains(nodeMap[c]?.type)).toList();
-
+      if (isMapLike(nid)) {
         final childY = margin + (depth + 1) * ySpacing;
 
         // 接続点のX座標: Map/Application共にbaseCenter（各ノードはposition調整済み）
         final double funcX = baseCenter;
 
-        for (final cid in funcChildren) {
+        for (final cid in funcChildrenOf(nid)) {
           if (!placedNodes.contains(cid)) {
             placedNodes.add(cid);
             final cn = nodeMap[cid]!;
-            final offsetX = cn.type == GsnNodeType.lambda
-                ? cn.width * lambdaTBarRatio
-                : cn.type == GsnNodeType.application
-                    ? cn.width * appLineRatio
-                    : cn.width / 2;
             // ★変更(重なり修正): place()は中心X基準になったのでfuncXをそのまま渡す
             // （直後にcn.positionを上書きするので、この呼び出しは主に子孫を配置するためのもの）
             place(cid, funcX, depth + 1);
-            cn.position = Offset(funcX - offsetX, childY);
+            cn.position = Offset(funcX - connectOffset(cn), childY);
           }
         }
 
-        // 引数子を関数子の右に横並び（実際の右端から開始）
-        double argX;
-        if (funcChildren.isEmpty) {
-          argX = funcX + xGap;
-        } else {
-          final fcn = nodeMap[funcChildren.first]!;
-          final fOffsetX = fcn.type == GsnNodeType.lambda
-              ? fcn.width * lambdaTBarRatio
-              : fcn.type == GsnNodeType.application
-                  ? fcn.width * appLineRatio
-                  : fcn.width / 2;
-          argX = (funcX - fOffsetX) + fcn.width + xGap;
-        }
-        for (final cid in argChildren) {
+        // 引数子を関数子の右に横並び。引数子の下の子（Record の値など）も、その真下に置く
+        // （computeExtents の Map/Application の張り出しと同じ並べ方）
+        double cursor = funcX + mapArgStart(nid);
+        for (final cid in argChildrenOf(nid)) {
           if (!placedNodes.contains(cid)) {
             placedNodes.add(cid);
-            final cn = nodeMap[cid]!;
-            cn.position = Offset(argX, childY);
-            argX += cn.width + xGap;
+            place(cid, cursor + ctxExtraLeft(cid) + baseHalfLeft[cid]!, depth + 1);
           }
+          cursor += subtreeWidth(cid) + xGap;
         }
         return;
       }
